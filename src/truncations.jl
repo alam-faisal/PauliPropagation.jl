@@ -98,3 +98,28 @@ function truncatesins(path_properties::PProp, max_sins::Real) where {PProp<:Path
     end
 end
 
+# Truncates a PauliSum to keep only the top K terms with the largest absolute coefficients.
+# If `renormalize_hsnorm` is true, the resulting PauliSum is renormalized to have the same Hilbert-Schmidt norm as the original.
+function keeptopk!(psum::PauliSum, K::Int; renormalize_hsnorm::Bool=true)
+    if length(psum.terms) <= K 
+        return psum
+    end
+
+    # store old norm in case of renormalization 
+    old_norm = renormalize_hsnorm ? norm(psum) : 1.0
+
+    # sort and truncate
+    terms_vec = collect(psum.terms)  # Vector{Pair{TT,CT}}
+    sort!(terms_vec; by=x->abs(tonumber(x.second)), rev=true)
+    for (pstr, _) in terms_vec[K+1:end]
+        delete!(psum, pstr)
+    end
+
+    # renormalize if asked
+    if renormalize_hsnorm
+        new_norm = norm(psum)
+        scalar = old_norm / new_norm
+        mult!(psum, scalar)
+    end
+    return psum
+end

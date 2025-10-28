@@ -16,9 +16,9 @@ Default truncations are `max_weight`, `min_abs_coeff`, `max_freq`, and `max_sins
 A custom truncation function can be passed as `customtruncfunc` with the signature customtruncfunc(pstr::PauliStringType, coefficient)::Bool.
 Further `kwargs` are passed to the lower-level functions `applymergetruncate!`, `applytoall!`, `applyandadd!`, and `apply`.
 """
-function propagate(circ, pstr::PauliString, thetas=nothing; max_weight=Inf, min_abs_coeff=1e-10, max_freq=Inf, max_sins=Inf, customtruncfunc=nothing, kwargs...)
+function propagate(circ, pstr::PauliString, thetas=nothing; max_weight=Inf, min_abs_coeff=1e-10, max_freq=Inf, max_sins=Inf, customtruncfunc=nothing, K_top=nothing, kwargs...)
     psum = PauliSum(pstr)
-    return propagate(circ, psum, thetas; max_weight, min_abs_coeff, max_freq, max_sins, customtruncfunc, kwargs...)
+    return propagate(circ, psum, thetas; max_weight, min_abs_coeff, max_freq, max_sins, customtruncfunc, K_top, kwargs...)
 end
 
 """
@@ -33,14 +33,14 @@ Default truncations are `max_weight`, `min_abs_coeff`, `max_freq`, and `max_sins
 A custom truncation function can be passed as `customtruncfunc` with the signature customtruncfunc(pstr::PauliStringType, coefficient)::Bool.
 Further `kwargs` are passed to the lower-level functions `applymergetruncate!`, `applytoall!`, `applyandadd!`, and `apply`.
 """
-function propagate(circ, psum, thetas=nothing; max_weight=Inf, min_abs_coeff=1e-10, max_freq=Inf, max_sins=Inf, customtruncfunc=nothing, kwargs...)
+function propagate(circ, psum, thetas=nothing; max_weight=Inf, min_abs_coeff=1e-10, max_freq=Inf, max_sins=Inf, customtruncfunc=nothing, K_top=nothing, kwargs...)
     CT = coefftype(psum)
 
     # if max_freq and max_sins are used, automatically wrap the coefficients in `PauliFreqTracker` 
     psum = _check_wrapping_into_paulifreqtracker(psum, max_freq, max_sins)
 
     # run the in-place propagation function on a deepcopy of the input psum
-    psum = propagate!(circ, deepcopy(psum), thetas; max_weight, min_abs_coeff, max_freq, max_sins, customtruncfunc, kwargs...)
+    psum = propagate!(circ, deepcopy(psum), thetas; max_weight, min_abs_coeff, max_freq, max_sins, customtruncfunc, K_top, kwargs...)
 
     # if the input psum was not a `PauliFreqTracker`, and the corresponding truncations were set,we need to unwrap the coefficients
     psum = _check_unwrap_from_paulifreqtracker(CT, psum)
@@ -62,7 +62,8 @@ Default truncations are `max_weight`, `min_abs_coeff`, `max_freq`, and `max_sins
 A custom truncation function can be passed as `customtruncfunc` with the signature customtruncfunc(pstr::PauliStringType, coefficient)::Bool.
 Further `kwargs` are passed to the lower-level functions `applymergetruncate!`, `applytoall!`, `applyandadd!`, and `apply`.
 """
-function propagate!(circ, psum, thetas=nothing; max_weight=Inf, min_abs_coeff=1e-10, max_freq=Inf, max_sins=Inf, customtruncfunc=nothing, kwargs...)
+function propagate!(circ, psum, thetas=nothing; max_weight=Inf, min_abs_coeff=1e-10, max_freq=Inf, max_sins=Inf, 
+                            customtruncfunc=nothing, K_top=nothing, kwargs...)
 
     # check that max_freq and max_sins are only used a PathProperties type tracking them
     _checkfreqandsinfields(psum, max_freq, max_sins)
@@ -86,7 +87,7 @@ function propagate!(circ, psum, thetas=nothing; max_weight=Inf, min_abs_coeff=1e
     # - verbose option  
     # - more elegant param_idx incrementation
     for gate in reverse(circ)
-        psum, aux_psum, param_idx = applymergetruncate!(gate, psum, aux_psum, thetas, param_idx; max_weight, min_abs_coeff, max_freq, max_sins, customtruncfunc, kwargs...)
+        psum, aux_psum, param_idx = applymergetruncate!(gate, psum, aux_psum, thetas, param_idx; max_weight, min_abs_coeff, max_freq, max_sins, customtruncfunc, K_top, kwargs...)
     end
     # TODO: potential bug: If there are Clifford gates in the circuit, merging may swap the psums.
     #                      Thi smeans that the original psum is not the one that is returned, and that the original psum is empty.
@@ -101,7 +102,8 @@ end
 and merges everything back into `psum`. Truncations are checked here after merging.
 This function can be overwritten for a custom gate if the lower-level functions `applytoall!`, `applyandadd!`, and `apply` are not sufficient.
 """
-function applymergetruncate!(gate, psum, aux_psum, thetas, param_idx; max_weight=Inf, min_abs_coeff=1e-10, max_freq=Inf, max_sins=Inf, customtruncfunc=nothing, kwargs...)
+function applymergetruncate!(gate, psum, aux_psum, thetas, param_idx; max_weight=Inf, min_abs_coeff=1e-10, max_freq=Inf, max_sins=Inf, 
+                                    customtruncfunc=nothing, K_top=nothing, kwargs...)
 
     # Pick out the next theta if gate is a ParametrizedGate.
     # Else set the paramter to nothing for clarity that theta is not used.
@@ -121,8 +123,13 @@ function applymergetruncate!(gate, psum, aux_psum, thetas, param_idx; max_weight
     # The other is emptied and returned as aux_psum.
     psum, aux_psum = mergeandempty!(psum, aux_psum)
 
-    # Check truncation conditions on all Pauli strings in psum and remove them if they are truncated.
+    # Check local truncation conditions on all Pauli strings in psum and remove them if they are truncated.
     checktruncationonall!(psum; max_weight, min_abs_coeff, max_freq, max_sins, customtruncfunc)
+
+    # Check global truncation if K_top is given
+    if !isnothing(K_top)
+        keeptopk!(psum, K_top; renormalize_hsnorm=true)
+    end
 
     return psum, aux_psum, param_idx
 end
